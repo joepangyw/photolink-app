@@ -9,6 +9,7 @@
     "errorPath": "offline.html"
   },
   "ios": {
-    "contentInset": "never"
+    "contentInset": "never",
+    "backgroundColor": "#F3F5F8"
   }
 }
