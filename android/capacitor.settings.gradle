@@ -3,5 +3,8 @@ include ':capacitor-android'
 project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')
 
 
+include ':capacitor-firebase-messaging'
+project(':capacitor-firebase-messaging').projectDir = new File('../node_modules/@capacitor-firebase/messaging/android')
+
 include ':creativemedia-photolink-guest'
 project(':creativemedia-photolink-guest').projectDir = new File('../plugins/photolink-guest/android')
