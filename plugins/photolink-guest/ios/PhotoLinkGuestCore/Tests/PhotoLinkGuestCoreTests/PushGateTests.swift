@@ -170,6 +170,20 @@ final class PushGateTests: XCTestCase {
         XCTAssertEqual(retry.list, [.ready])
     }
 
+    func testALaunchRegistrationThatTimesOutWithNoOneWaitingDoesNotRefuseTheFirstCall() {
+        let h = GateHarness()
+        h.gate.launched(permission: .allowed)
+        h.wait(10.1)
+        // The page's first register() comes just after: it waits for a fresh registration
+        let first = h.ask()
+        XCTAssertEqual(first.list, [])
+        XCTAssertEqual(h.registrations, 2)
+        h.wait(9.9)
+        XCTAssertEqual(first.list, [])
+        h.gate.apnsTokenArrived()
+        XCTAssertEqual(first.list, [.ready])
+    }
+
     func testAfterATimeoutALaterTryRegistersAgain() {
         let h = GateHarness()
         _ = h.ask()
