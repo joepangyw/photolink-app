@@ -4,7 +4,7 @@ PhotoLink, the guests' app for iPhone (Android later): it keeps every digital pu
 
 - The app opens the website's `/app` page (`capacitor.config.json`, `server.url`), so changes to the page reach the app without a store update. `www/offline.html` shows when the site can't be reached.
 - The app adds `PhotoLinkApp/1` to its user agent (`appendUserAgent`). The website's `/app` page and its `guest-app` function look for it: without it, `/app` shows the "Get the PhotoLink app" page and the function refuses the call.
-- The native parts are the local plugin in `plugins/photolink-guest` (registered as `PhotoLinkGuest`; see its README): the receipt scanner, copied from PhotoLink Upload's, and later saving and sharing photos.
+- The native parts are the local plugin in `plugins/photolink-guest` (registered as `PhotoLinkGuest`; see its README): the receipt scanner, copied from PhotoLink Upload's, and saving photos to the phone and sharing them.
 - App id `sg.creativemedia.photolink`, name "PhotoLink".
 - Design and plan: the website repo `joepangyw/photolink`, `docs/superpowers/specs/2026-12-20-photolink-guest-app-design.md` and `docs/superpowers/plans/2026-12-20-photolink-guest-app.md`.
 

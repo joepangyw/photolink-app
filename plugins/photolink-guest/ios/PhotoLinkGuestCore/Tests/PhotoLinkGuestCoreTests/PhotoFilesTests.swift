@@ -23,6 +23,7 @@ final class PhotoFilesTests: XCTestCase {
         XCTAssertFalse(PhotoFiles.allowed("https://media.creativemedia.sg:8443/0.jpg"))
         XCTAssertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/another-bucket/o/a.jpg?alt=media"))
         XCTAssertFalse(PhotoFiles.allowed("https://drive.google.com/file/d/abc/view"))
+        XCTAssertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/photo-viewer-5eccb.firebasestorage.app/../another-bucket/o/a.jpg"))
         XCTAssertFalse(PhotoFiles.allowed("file:///etc/hosts"))
         XCTAssertFalse(PhotoFiles.allowed("data:image/jpeg;base64,AAAA"))
         XCTAssertFalse(PhotoFiles.allowed(""))

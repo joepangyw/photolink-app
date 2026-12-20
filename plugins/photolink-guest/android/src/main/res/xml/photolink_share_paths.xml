@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The photos a share hands to another app: only the share folder in the app's cache -->
+<paths>
+    <cache-path name="photolink_share" path="PhotoLinkShare/" />
+</paths>
