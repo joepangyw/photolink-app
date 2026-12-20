@@ -1,82 +1,184 @@
 import XCTest
 @testable import PhotoLinkGuestCore
 
-final class PushGateTests: XCTestCase {
-    /// A gate whose start only counts
-    func gate(hasConfig: Bool = true) -> (PushGate, () -> Int) {
-        var starts = 0
-        let lock = NSLock()
-        let gate = PushGate(hasConfig: hasConfig) {
-            lock.lock(); starts += 1; lock.unlock()
-        }
-        return (gate, { lock.lock(); defer { lock.unlock() }; return starts })
+/// A PushGate with a clock and timers the test moves by hand, counting starts and registrations
+final class GateHarness {
+    var clock = Date(timeIntervalSince1970: 1_797_732_000)
+    var timers: [(at: Date, fire: () -> Void)] = []
+    var starts = 0
+    var registrations = 0
+    var gate: PushGate!
+
+    init(hasConfig: Bool = true) {
+        gate = PushGate(
+            hasConfig: hasConfig,
+            waitLimit: 10,
+            now: { [unowned self] in self.clock },
+            schedule: { [unowned self] delay, fire in self.timers.append((at: self.clock.addingTimeInterval(delay), fire: fire)) },
+            start: { [unowned self] in self.starts += 1 },
+            register: { [unowned self] in self.registrations += 1 }
+        )
     }
 
-    func testALaunchWithoutPermissionStartsNoFirebase() {
-        let (undecided, undecidedStarts) = gate()
-        undecided.launched(permission: .notDetermined)
-        XCTAssertFalse(undecided.started)
-        XCTAssertEqual(undecidedStarts(), 0)
+    /// Moves the clock on, firing the timers that come due
+    func wait(_ seconds: TimeInterval) {
+        clock = clock.addingTimeInterval(seconds)
+        let due = timers.filter { $0.at <= clock }
+        timers.removeAll { $0.at <= clock }
+        due.forEach { $0.fire() }
+    }
 
-        let (refused, refusedStarts) = gate()
-        refused.launched(permission: .denied)
-        XCTAssertFalse(refused.started)
-        XCTAssertEqual(refusedStarts(), 0)
+    /// Asks for the token; the answers it gets (more than one would be a bug)
+    func ask(permission: PushGate.Permission = .allowed) -> Answers {
+        let answers = Answers()
+        gate.tokenWanted(permission: permission) { answers.list.append($0) }
+        return answers
+    }
+}
+
+final class Answers {
+    var list: [PushGate.TokenAnswer] = []
+}
+
+final class PushGateTests: XCTestCase {
+    func testALaunchWithoutPermissionStartsNoFirebase() {
+        let undecided = GateHarness()
+        undecided.gate.launched(permission: .notDetermined)
+        let refused = GateHarness()
+        refused.gate.launched(permission: .denied)
+        for h in [undecided, refused] {
+            XCTAssertFalse(h.gate.started)
+            XCTAssertEqual(h.starts, 0)
+            XCTAssertEqual(h.registrations, 0)
+        }
     }
 
     func testALaunchAfterAnEarlierYesStartsFirebaseOnce() {
-        let (gate, starts) = gate()
-        gate.launched(permission: .allowed)
-        gate.launched(permission: .allowed)
-        XCTAssertTrue(gate.started)
-        XCTAssertEqual(starts(), 1)
+        let h = GateHarness()
+        h.gate.launched(permission: .allowed)
+        h.gate.launched(permission: .allowed)
+        XCTAssertTrue(h.gate.started)
+        XCTAssertEqual(h.starts, 1)
+        XCTAssertEqual(h.registrations, 1)
     }
 
     func testAllowingNotificationsStartsFirebaseAndSayingNoDoesNot() {
-        let (refused, refusedStarts) = gate()
-        refused.permissionAnswered(granted: false)
-        XCTAssertEqual(refusedStarts(), 0)
+        let refused = GateHarness()
+        refused.gate.permissionAnswered(granted: false)
+        XCTAssertEqual(refused.starts, 0)
 
-        let (allowed, allowedStarts) = gate()
-        allowed.launched(permission: .notDetermined)
-        allowed.permissionAnswered(granted: true)
-        allowed.permissionAnswered(granted: true)
-        XCTAssertTrue(allowed.started)
-        XCTAssertEqual(allowedStarts(), 1)
-    }
-
-    func testAskingForTheTokenStartsFirebase() {
-        let (gate, starts) = gate()
-        gate.apnsTokenArrived()
-        XCTAssertTrue(gate.tokenWanted(timeout: 0.1))
-        XCTAssertEqual(starts(), 1)
+        let allowed = GateHarness()
+        allowed.gate.permissionAnswered(granted: true)
+        allowed.gate.permissionAnswered(granted: true)
+        XCTAssertEqual(allowed.starts, 1)
+        XCTAssertEqual(allowed.registrations, 1)
     }
 
     func testWithoutTheConfigFileNothingEverStarts() {
-        let (gate, starts) = gate(hasConfig: false)
-        gate.launched(permission: .allowed)
-        gate.permissionAnswered(granted: true)
-        XCTAssertFalse(gate.tokenWanted(timeout: 0.1))
-        XCTAssertFalse(gate.started)
-        XCTAssertEqual(starts(), 0)
+        let h = GateHarness(hasConfig: false)
+        h.gate.launched(permission: .allowed)
+        h.gate.permissionAnswered(granted: true)
+        let answers = h.ask()
+        XCTAssertEqual(answers.list, [.noPush])
+        XCTAssertEqual(h.starts, 0)
+        XCTAssertEqual(h.registrations, 0)
     }
 
-    func testTheTokenWaitsForApplesPushAddress() {
-        let (gate, _) = gate()
-        gate.permissionAnswered(granted: true)
-        // Apple's address comes a moment after registering
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.apnsTokenArrived() }
-        let started = Date()
-        XCTAssertTrue(gate.tokenWanted(timeout: 5))
-        XCTAssertLessThan(Date().timeIntervalSince(started), 4)
+    func testTheTokenIsNotAskedForWithoutPermission() {
+        for permission in [PushGate.Permission.notDetermined, .denied] {
+            let h = GateHarness()
+            let answers = h.ask(permission: permission)
+            XCTAssertEqual(answers.list, [.notAllowed])
+            XCTAssertFalse(h.gate.started)
+            XCTAssertEqual(h.starts, 0)
+            XCTAssertEqual(h.registrations, 0)
+        }
+    }
 
-        // With no address (registration failed), it gives up at its time limit
-        let (failed, _) = self.gate()
-        failed.permissionAnswered(granted: true)
-        XCTAssertFalse(failed.tokenWanted(timeout: 0.3))
-        let (told, _) = self.gate()
-        told.permissionAnswered(granted: true)
-        told.apnsTokenFailed()
-        XCTAssertFalse(told.tokenWanted(timeout: 5))
+    func testAskingForTheTokenStartsFirebaseAndAnswersAtOnceWhenApplesAddressIsIn() {
+        let h = GateHarness()
+        let first = h.ask()
+        XCTAssertEqual(h.starts, 1)
+        XCTAssertEqual(first.list, [], "waits for Apple's push address, without holding the caller")
+        h.gate.apnsTokenArrived()
+        XCTAssertEqual(first.list, [.ready])
+        XCTAssertEqual(h.ask().list, [.ready])
+        XCTAssertEqual(h.starts, 1)
+        XCTAssertEqual(h.registrations, 1)
+    }
+
+    func testSeveralWaitersAllResolveOnceWhenTheTokenArrives() {
+        let h = GateHarness()
+        h.gate.permissionAnswered(granted: true)
+        let waiting = (0..<3).map { _ in h.ask() }
+        XCTAssertTrue(waiting.allSatisfy { $0.list.isEmpty })
+        h.gate.apnsTokenArrived()
+        h.gate.apnsTokenArrived()
+        h.wait(20)
+        XCTAssertTrue(waiting.allSatisfy { $0.list == [.ready] })
+    }
+
+    func testEveryWaiterIsRefusedOnceAtTheDeadline() {
+        let h = GateHarness()
+        let first = h.ask()
+        let second = h.ask()
+        h.wait(9.9)
+        XCTAssertEqual(first.list, [])
+        h.wait(0.2)
+        XCTAssertEqual(first.list, [.timedOut])
+        XCTAssertEqual(second.list, [.timedOut])
+        h.gate.apnsTokenArrived()
+        XCTAssertEqual(first.list, [.timedOut])
+    }
+
+    func testOneDeadlinePerStartSoALaterCallWaitsOnlyForWhatsLeft() {
+        let h = GateHarness()
+        h.gate.permissionAnswered(granted: true)
+        h.wait(6)
+        let later = h.ask()
+        h.wait(3.9)
+        XCTAssertEqual(later.list, [])
+        h.wait(0.2)
+        XCTAssertEqual(later.list, [.timedOut], "answered 4 s after the call, at the start's deadline")
+        // A retry straight after is answered at once rather than waiting again
+        XCTAssertEqual(h.ask().list, [.timedOut])
+        XCTAssertEqual(h.registrations, 1)
+    }
+
+    func testARegistrationFailureRefusesEveryWaiter() {
+        let h = GateHarness()
+        let first = h.ask()
+        let second = h.ask()
+        h.gate.apnsTokenFailed()
+        XCTAssertEqual(first.list, [.failed])
+        XCTAssertEqual(second.list, [.failed])
+        h.wait(20)
+        XCTAssertEqual(first.list, [.failed])
+    }
+
+    func testAfterAFailureTheNextCallRegistersAgainWithAFreshDeadline() {
+        let h = GateHarness()
+        _ = h.ask()
+        h.wait(8)
+        h.gate.apnsTokenFailed()
+        let retry = h.ask()
+        XCTAssertEqual(h.registrations, 2)
+        XCTAssertEqual(h.starts, 1)
+        h.wait(9.9)
+        XCTAssertEqual(retry.list, [], "a fresh 10 s from the new registration")
+        h.gate.apnsTokenArrived()
+        XCTAssertEqual(retry.list, [.ready])
+    }
+
+    func testAfterATimeoutALaterTryRegistersAgain() {
+        let h = GateHarness()
+        _ = h.ask()
+        h.wait(10.1)
+        h.wait(30)
+        let later = h.ask()
+        XCTAssertEqual(h.registrations, 2)
+        XCTAssertEqual(later.list, [])
+        h.gate.apnsTokenArrived()
+        XCTAssertEqual(later.list, [.ready])
     }
 }
