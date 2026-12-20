@@ -46,6 +46,13 @@ public class PhotoFilesTest {
         assertFalse(PhotoFiles.allowed("https://media.creativemedia.sg:8443/0.jpg"));
         assertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/another-bucket/o/a.jpg?alt=media"));
         assertFalse(PhotoFiles.allowed("https://drive.google.com/file/d/abc/view"));
+        // The Firebase bucket is a whole path segment, Drive's download is /uc exactly
+        assertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/photo-viewer-5eccb.firebasestorage.app.evil/o/a.jpg"));
+        assertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/photo-viewer-5eccb.firebasestorage.appx/o/a.jpg"));
+        assertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/photo-viewer-5eccb.firebasestorage.app/o/%2e%2e/x"));
+        assertFalse(PhotoFiles.allowed("https://drive.google.com/ucx"));
+        assertFalse(PhotoFiles.allowed("https://drive.google.com/uc/x"));
+        assertFalse(PhotoFiles.allowed("https://usercontent.google.com/download?id=abc"));
         assertFalse(PhotoFiles.allowed("https://firebasestorage.googleapis.com/v0/b/photo-viewer-5eccb.firebasestorage.app/../another-bucket/o/a.jpg"));
         assertFalse(PhotoFiles.allowed("file:///etc/hosts"));
         assertFalse(PhotoFiles.allowed("data:image/jpeg;base64,AAAA"));
