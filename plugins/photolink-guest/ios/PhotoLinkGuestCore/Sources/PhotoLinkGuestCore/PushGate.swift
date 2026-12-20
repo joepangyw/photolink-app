@@ -41,8 +41,8 @@ public final class PushGate: @unchecked Sendable {
         case done
     }
 
-    /// After a timeout, a call this soon after is answered at once (the page's quick retries);
-    /// a later one registers again
+    /// After a timeout that a caller waited through, a call this soon after is answered at once (the
+    /// page's quick retries); a later one registers again
     public static let retryAfterTimeout: TimeInterval = 30
 
     private let hasConfig: Bool
@@ -175,8 +175,10 @@ public final class PushGate: @unchecked Sendable {
             lock.unlock()
             return
         }
-        registration = .timedOut(at: now())
         let waiting = takeWaiters()
+        // Only a timeout someone waited through refuses quick retries; one nobody waited for (a launch
+        // registration) leaves the next call to register again
+        registration = waiting.isEmpty ? .none : .timedOut(at: now())
         lock.unlock()
         waiting.forEach { $0(.timedOut) }
     }

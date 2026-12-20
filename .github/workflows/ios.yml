@@ -77,6 +77,9 @@ jobs:
           grep -q "PhotoLink patch" "$plugin" || fail "The FirebaseMessaging plugin isn't patched (patches/, npm postinstall)"
           ! grep -q "FirebaseApp.configure()" "$plugin" || fail "The FirebaseMessaging plugin starts Firebase itself"
           ! grep -q "registerForRemoteNotifications" "$plugin" || fail "The FirebaseMessaging plugin registers for push itself"
+          gated=node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
+          grep -q "public static var tokenGate" "$gated" || fail "The FirebaseMessaging plugin has no tokenGate (patches/)"
+          grep -q "FirebaseMessagingPlugin.tokenGate = " ios/App/App/AppDelegate.swift || fail "AppDelegate doesn't set FirebaseMessagingPlugin.tokenGate"
           [ "$(grep -c "FirebaseApp.configure()" ios/App/App/AppDelegate.swift)" = "1" ] || fail "AppDelegate must start Firebase only in PushSetup.gate"
           echo "Firebase starts only through PushSetup.gate: at launch after an earlier yes, or when the guest turns reminders on"
       - name: Compile (simulator, unsigned)

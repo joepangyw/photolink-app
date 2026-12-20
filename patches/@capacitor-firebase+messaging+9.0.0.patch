@@ -61,10 +61,21 @@ index 9b577fc..84c71cd 100644
      }
  }
 diff --git a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
-index 74f9293..336ec84 100644
+index 74f9293..5220e01 100644
 --- a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
 +++ b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
-@@ -167,18 +167,38 @@ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
+@@ -10,6 +10,10 @@ import FirebaseCore
+  */
+ @objc(FirebaseMessagingPlugin)
+ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
++    /// PhotoLink patch: set by the app (PushSetup) at launch. getToken hands it a continuation, called
++    /// once with nil to go on or the reason to refuse, once notifications are allowed and Apple's push
++    /// address is in. Without it, getToken goes on as before.
++    public static var tokenGate: ((_ proceed: @escaping (String?) -> Void) -> Void)?
+     public let identifier = "FirebaseMessagingPlugin"
+     public let jsName = "FirebaseMessaging"
+     public let pluginMethods: [CAPPluginMethod] = [
+@@ -167,18 +171,54 @@ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
      }
  
      @objc func getToken(_ call: CAPPluginCall) {
@@ -78,22 +89,31 @@ index 74f9293..336ec84 100644
 -                self.rejectCall(call, error)
 -            } else {
 -                self.resolveCall(call, result)
-+        // PhotoLink patch: the app (PushSetup) checks notifications are allowed, starts Firebase if
-+        // it hasn't yet, and calls `proceed` once Apple's push address is in (or with the reason to
++        // PhotoLink patch: the app's tokenGate checks notifications are allowed, starts Firebase if it
++        // hasn't yet, and calls `proceed` once Apple's push address is in (or with the reason to
 +        // refuse). This returns at once: Capacitor's bridge queue, shared by every plugin, never waits.
-+        var answered = false
++        // A backstop answers after 15 s if the app never does; the first answer cancels it, and
++        // drops the call and this plugin straight away.
 +        let lock = NSLock()
-+        let proceed: (String?) -> Void = { refusal in
++        var pending: CAPPluginCall? = call
++        var backstop: DispatchWorkItem?
++        let proceed: (String?) -> Void = { [weak self] refusal in
 +            lock.lock()
-+            let first = !answered
-+            answered = true
++            let waiting = pending
++            pending = nil
++            backstop?.cancel()
++            backstop = nil
 +            lock.unlock()
-+            guard first else { return }
++            guard let call = waiting else { return }
 +            if let refusal = refusal {
 +                call.reject(refusal)
 +                return
              }
 -        })
++            guard let self = self else {
++                call.reject("Reminders couldn't be set up on this phone just now. Try again.")
++                return
++            }
 +            guard self.isFirebaseConfigured else {
 +                self.rejectCallAsUnavailable(call)
 +                return
@@ -106,10 +126,17 @@ index 74f9293..336ec84 100644
 +                }
 +            })
 +        }
-+        NotificationCenter.default.post(name: Notification.Name("PhotoLinkPushTokenWanted"), object: nil, userInfo: ["proceed": proceed])
-+        // The call is always answered, even if the app never does (its own limit is 10 s)
-+        DispatchQueue.global().asyncAfter(deadline: .now() + 15) {
++        let timeout = DispatchWorkItem {
 +            proceed("Reminders couldn't be set up on this phone just now. Try again.")
++        }
++        lock.lock()
++        backstop = timeout
++        lock.unlock()
++        DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timeout)
++        if let gate = Self.tokenGate {
++            gate(proceed)
++        } else {
++            proceed(nil)
 +        }
      }
  

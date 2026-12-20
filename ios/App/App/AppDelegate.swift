@@ -51,11 +51,10 @@ enum PushSetup {
         center.addObserver(forName: Notification.Name("PhotoLinkPushPermission"), object: nil, queue: nil) { note in
             gate.permissionAnswered(granted: note.userInfo?["granted"] as? Bool == true)
         }
-        // getToken hands over its own continuation and returns at once: Capacitor runs every plugin
-        // call on one queue, which must never wait here. The continuation runs once, maybe seconds
-        // later, with nil to go on or the reason to refuse.
-        center.addObserver(forName: Notification.Name("PhotoLinkPushTokenWanted"), object: nil, queue: nil) { note in
-            guard let proceed = note.userInfo?["proceed"] as? (String?) -> Void else { return }
+        // getToken (patched plugin) hands over its own continuation and returns at once: Capacitor runs
+        // every plugin call on one queue, which must never wait here. The continuation runs once,
+        // maybe seconds later, with nil to go on or the reason to refuse.
+        FirebaseMessagingPlugin.tokenGate = { proceed in
             permission { allowed in
                 gate.tokenWanted(permission: allowed) { answer in
                     switch answer {
