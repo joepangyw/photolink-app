@@ -8,6 +8,18 @@ PhotoLink, the guests' app for iPhone (Android later): it keeps every digital pu
 - App id `sg.creativemedia.photolink`, name "PhotoLink".
 - Design and plan: the website repo `joepangyw/photolink`, `docs/superpowers/specs/2026-12-20-photolink-guest-app-design.md` and `docs/superpowers/plans/2026-12-20-photolink-guest-app.md`.
 
+## Push reminders
+
+The website sends a reminder 3 days before a visit's photos end (its `guest-reminders` function, through Firebase Cloud Messaging HTTP v1). The app's side is the `@capacitor-firebase/messaging` plugin (Firebase's iOS SDK through Swift Package Manager: FirebaseCore and FirebaseMessaging only, no Analytics):
+
+- The page asks for permission (`FirebaseMessaging.requestPermissions()`), gets this phone's **FCM registration token** (`getToken()`, never Apple's own push token) and saves it to the guest's account. Nothing is sent to Firebase before then (`FirebaseMessagingAutoInitEnabled` is off until `getToken()`).
+- A reminder carries `data.visit`; tapping it opens that visit (`notificationActionPerformed`).
+- `AppDelegate.swift` starts Firebase and passes Apple's push token to the plugin; `App.entitlements` has `aps-environment` = `production`, and `Info.plist` the `remote-notification` background mode.
+- **Without `ios/App/App/GoogleService-Info.plist`** the app still builds and runs, with no push: Firebase isn't started, and the page isn't offered `FirebaseMessaging`, so it says "Reminders come in the PhotoLink app." The Xcode build phase "Bundle GoogleService-Info.plist if present" copies the file into the app once it's there (a missing file is only a build warning), and CI notes whether the build has push.
+- TestFlight builds: the archive is signed ad hoc with `App.entitlements` before the App Store export, which keeps the entitlements it's signed with (CI checks the archived app carries `aps-environment`).
+
+Android: the plugin is in the Android project too, but Android push waits for `google-services.json` and the Play account.
+
 ## Building
 
 Capacitor 9 needs Node 24 (here it comes from the `node` dev dependency: `export PATH="$PWD/node_modules/.bin:$PATH"`).
@@ -19,13 +31,13 @@ npx cap sync
 
 Then open `ios/App/App.xcodeproj` in Xcode (Swift Package Manager, no CocoaPods), or `android` in Android Studio.
 
-GitHub Actions builds the iPhone app on every push to `main` and every pull request (a branch is built once its pull request is open, or by running the workflow by hand): it compiles the app for the simulator and, on `main` (or when run by hand) with all four App Store Connect secrets set, uploads a build to TestFlight. If any secret is missing, the upload is skipped and the run shows a notice naming the missing ones. Build numbers are the run number plus 1.
+GitHub Actions builds the iPhone app on every push to `main` and every pull request (a branch is built once its pull request is open, or by running the workflow by hand): it runs the guest plugin's tests, compiles the app for the simulator, archives it for phones and, on `main` (or when run by hand) with all four App Store Connect secrets set, uploads a build to TestFlight. If any secret is missing, the upload is skipped and the run shows a notice naming the missing ones. Build numbers are the run number plus 1.
 
 Android isn't built by CI yet: the iPhone app comes first. The Android project is here, and the plugin's Android test runs with `cd android && ./gradlew :creativemedia-photolink-guest:testDebugUnitTest` (after `npx cap sync android`).
 
 ## What the owner sets up
 
 1. **Store records.** In the Apple developer portal, register the bundle id `sg.creativemedia.photolink` with the **Push Notifications** capability, and create the App Store Connect app "PhotoLink" (TestFlight uploads fail until it exists). Create the Play Console app "PhotoLink" (package `sg.creativemedia.photolink`). Privacy policy URL: `https://photolink.creativemedia.sg/privacy/apps#guest-app`.
-2. **Firebase** (project `photo-viewer-5eccb`): add the iOS and Android apps `sg.creativemedia.photolink`, then put `GoogleService-Info.plist` in `ios/App/App/` and `google-services.json` in `android/app/` and commit them (they're client config, not secrets). Upload the Apple **APNs auth key** under Project settings → Cloud Messaging, and make sure the **Firebase Cloud Messaging API (V1)** is on in Google Cloud. They're needed for reminders (push notifications), which come in a later version; until then the app builds without them.
+2. **Firebase** (project `photo-viewer-5eccb`): add the iOS and Android apps `sg.creativemedia.photolink`, then put `GoogleService-Info.plist` in `ios/App/App/` and `google-services.json` in `android/app/` and commit them (they're client config, not secrets). Upload the Apple **APNs auth key** under Project settings → Cloud Messaging, and make sure the **Firebase Cloud Messaging API (V1)** is on in Google Cloud. They're needed for push reminders; until then the app builds and runs without them, with no push.
 3. **Netlify**: the service account in `FIREBASE_SERVICE_ACCOUNT` must be allowed to send FCM messages (role "Firebase Cloud Messaging API Admin"; the default `firebase-adminsdk` account has it), and Email/Password sign-in must be on in Firebase Auth.
 4. **GitHub Actions secrets** on this repo, the same values as PhotoLink Upload's: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`, `APPLE_TEAM_ID`.

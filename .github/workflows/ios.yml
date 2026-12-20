@@ -1,11 +1,12 @@
 # The iPhone app: the guest plugin's tests on a Mac (PhotoLinkGuestCore), then the app compiled for
-# the simulator, on every push to main and every pull request (one macOS run per commit: a branch is
+# the simulator and archived for phones, on every push to main and every pull request (one macOS run per commit: a branch is
 # built once its pull request is open, or by running this by hand). With all four App Store Connect
 # secrets set (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID), a push to main (or running it by
 # hand) also uploads a signed build to TestFlight; with any missing, the upload is skipped with a
-# notice naming them. The archive is built unsigned and signed only on export, with Apple's
-# cloud-managed distribution certificate: each run is a fresh Mac, and signing the archive would make
-# a new development certificate every time (Apple allows only a few). Mirrors PhotoLink Upload's
+# notice naming them. The archive is built unsigned, signed ad hoc only to carry App.entitlements
+# (push), and signed for real only on export, with Apple's cloud-managed distribution certificate:
+# each run is a fresh Mac, and signing the archive with a certificate would make a new development
+# certificate every time (Apple allows only a few). Mirrors PhotoLink Upload's
 # workflow (joepangyw/photolink-upload).
 name: iPhone
 
@@ -54,6 +55,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx cap sync ios
+      - name: Push reminders' Firebase file
+        shell: bash
+        run: |
+          if [ -f ios/App/App/GoogleService-Info.plist ]; then
+            echo "GoogleService-Info.plist is in ios/App/App: this build has push reminders"
+          else
+            echo "::notice title=No push reminders in this build::ios/App/App/GoogleService-Info.plist isn't in the repo yet. The app builds and runs without it, with no push (see README)."
+          fi
       - name: Compile (simulator, unsigned)
         shell: bash
         run: >
@@ -61,6 +70,32 @@ jobs:
           -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || code=$?;
           { grep -E "error:|: error|fatal" build.log || true; } | sort -u | head -60; tail -15 build.log; exit ${code:-0}
+      # Built unsigned (see the top), then signed ad hoc with App.entitlements: an unsigned app carries
+      # no entitlements, and the App Store export keeps the ones the app is signed with, so without this
+      # TestFlight builds would have no aps-environment and no push
+      - name: Archive (device) with the push entitlement
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          BUILD=$((1 + GITHUB_RUN_NUMBER))
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/App.xcarchive \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID:-}" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD" \
+            archive > archive.log 2>&1 || { grep -E "error:|: error|fatal" archive.log | sort -u | head -60; tail -15 archive.log; exit 1; }
+          tail -3 archive.log
+          APP=build/App.xcarchive/Products/Applications/App.app
+          if [ -d "$APP/Frameworks" ]; then
+            find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - --timestamp=none {} \;
+          fi
+          codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements ios/App/App/App.entitlements "$APP"
+          if codesign -d --entitlements - "$APP" 2>/dev/null | grep aps-environment > /dev/null; then
+            echo "The archived app carries aps-environment"
+          else
+            echo "::error::The archived app has no aps-environment entitlement"
+            exit 1
+          fi
       - name: Check the App Store Connect secrets
         id: asc
         if: env.WANTS_UPLOAD == 'true'
@@ -83,7 +118,7 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Archive and upload to TestFlight
+      - name: Upload to TestFlight
         if: steps.asc.outputs.ready == 'true'
         shell: bash
         env:
@@ -96,11 +131,6 @@ jobs:
           mkdir -p ~/.appstoreconnect/private_keys
           KEY=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
           printf '%s' "$ASC_KEY_P8" > "$KEY"
-          BUILD=$((1 + GITHUB_RUN_NUMBER))
-          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath build/App.xcarchive \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD" \
-            archive | tail -20
           cat > build/export.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
