@@ -1,11 +1,12 @@
-# The iPhone app: compiled for the simulator on every push to main and every pull request (one macOS
-# run per commit: a branch is built once its pull request is open, or by running this by hand). With
-# all four App Store Connect secrets set (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID), a push
-# to main (or running it by hand) also uploads a signed build to TestFlight; with any missing, the
-# upload is skipped with a notice naming them. The archive is built unsigned and signed only on export, with
-# Apple's cloud-managed distribution certificate: each run is a fresh Mac, and signing the archive
-# would make a new development certificate every time (Apple allows only a few). Mirrors PhotoLink
-# Upload's workflow (joepangyw/photolink-upload).
+# The iPhone app: the guest plugin's tests on a Mac (PhotoLinkGuestCore), then the app compiled for
+# the simulator, on every push to main and every pull request (one macOS run per commit: a branch is
+# built once its pull request is open, or by running this by hand). With all four App Store Connect
+# secrets set (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID), a push to main (or running it by
+# hand) also uploads a signed build to TestFlight; with any missing, the upload is skipped with a
+# notice naming them. The archive is built unsigned and signed only on export, with Apple's
+# cloud-managed distribution certificate: each run is a fresh Mac, and signing the archive would make
+# a new development certificate every time (Apple allows only a few). Mirrors PhotoLink Upload's
+# workflow (joepangyw/photolink-upload).
 name: iPhone
 
 on:
@@ -18,8 +19,24 @@ permissions:
   contents: read
 
 jobs:
+  core-tests:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use the newest Xcode 26 or later
+        shell: bash
+        run: |
+          x=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
+          swift --version
+      - name: Guest plugin tests (PhotoLinkGuestCore)
+        working-directory: plugins/photolink-guest/ios/PhotoLinkGuestCore
+        shell: bash
+        run: swift test > test.log 2>&1 || code=$?; { grep -E "error:|failed|passed|Executed" test.log || true; } | tail -100; exit ${code:-0}
+
   app:
     runs-on: macos-26
+    needs: core-tests
     env:
       WANTS_UPLOAD: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
