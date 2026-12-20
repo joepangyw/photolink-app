@@ -2,7 +2,7 @@
   "name": "@creativemedia/photolink-guest",
   "version": "1.0.0",
   "private": true,
-  "description": "The PhotoLink guest app's plugin: scans the QR on a guest's receipt for the /app page (saving and sharing photos come next)",
+  "description": "The PhotoLink guest app's plugin: scans the QR on a guest's receipt, and saves and shares photos, for the /app page",
   "author": "CreativeMedia",
   "license": "UNLICENSED",
   "files": [
@@ -10,6 +10,7 @@
     "android/build.gradle",
     "android/proguard-rules.pro",
     "ios/Sources",
+    "ios/PhotoLinkGuestCore",
     "Package.swift"
   ],
   "capacitor": {

@@ -1,3 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Scanning uses Google's code scanner, which brings its own camera screen: no permissions here -->
+    <!-- Scanning uses Google's code scanner, which brings its own camera screen: no camera permission -->
+
+    <!-- Saving to Pictures/PhotoLink: only Android 9 and older need a permission for it -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+
+    <application>
+        <!-- Shared photos, from the app's cache -->
+        <provider
+            android:name="sg.creativemedia.photolink.guest.ShareFileProvider"
+            android:authorities="${applicationId}.photolink.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/photolink_share_paths" />
+        </provider>
+    </application>
 </manifest>

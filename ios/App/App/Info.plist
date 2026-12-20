@@ -52,6 +52,8 @@
 	<string>Light</string>
 	<key>NSCameraUsageDescription</key>
 	<string>PhotoLink uses the camera to scan the QR code on your receipt.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>PhotoLink saves the photos you choose to your Photos.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 </dict>
