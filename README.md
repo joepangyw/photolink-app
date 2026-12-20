@@ -19,7 +19,7 @@ npx cap sync
 
 Then open `ios/App/App.xcodeproj` in Xcode (Swift Package Manager, no CocoaPods), or `android` in Android Studio.
 
-GitHub Actions builds the iPhone app on every push to `main` or `feature/**`: it compiles the app for the simulator and, on `main` (or when run by hand) with the App Store Connect secrets set, uploads a build to TestFlight. Build numbers are the run number plus 1.
+GitHub Actions builds the iPhone app on every push to `main` and every pull request (a branch is built once its pull request is open, or by running the workflow by hand): it compiles the app for the simulator and, on `main` (or when run by hand) with all four App Store Connect secrets set, uploads a build to TestFlight. If any secret is missing, the upload is skipped and the run shows a notice naming the missing ones. Build numbers are the run number plus 1.
 
 Android isn't built by CI yet: the iPhone app comes first. The Android project is here, and the plugin's Android test runs with `cd android && ./gradlew :creativemedia-photolink-guest:testDebugUnitTest` (after `npx cap sync android`).
 

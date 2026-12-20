@@ -1,6 +1,8 @@
-# The iPhone app: compiled for the simulator on every push. With the App Store Connect secrets set
-# (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID), a push to main (or running it by hand) also
-# uploads a signed build to TestFlight. The archive is built unsigned and signed only on export, with
+# The iPhone app: compiled for the simulator on every push to main and every pull request (one macOS
+# run per commit: a branch is built once its pull request is open, or by running this by hand). With
+# all four App Store Connect secrets set (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID), a push
+# to main (or running it by hand) also uploads a signed build to TestFlight; with any missing, the
+# upload is skipped with a notice naming them. The archive is built unsigned and signed only on export, with
 # Apple's cloud-managed distribution certificate: each run is a fresh Mac, and signing the archive
 # would make a new development certificate every time (Apple allows only a few). Mirrors PhotoLink
 # Upload's workflow (joepangyw/photolink-upload).
@@ -9,7 +11,7 @@ name: iPhone
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'feature/**']
+    branches: [main]
   pull_request:
 
 permissions:
@@ -19,7 +21,7 @@ jobs:
   app:
     runs-on: macos-26
     env:
-      HAS_ASC: ${{ secrets.ASC_KEY_P8 != '' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+      WANTS_UPLOAD: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@v4
       - name: Use the newest Xcode 26 or later (App Store uploads need the iOS 26 SDK)
@@ -42,8 +44,30 @@ jobs:
           -sdk iphonesimulator -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || code=$?;
           { grep -E "error:|: error|fatal" build.log || true; } | sort -u | head -60; tail -15 build.log; exit ${code:-0}
+      - name: Check the App Store Connect secrets
+        id: asc
+        if: env.WANTS_UPLOAD == 'true'
+        shell: bash
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # Names only: the values are never printed
+          missing=()
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            list=$(IFS=,; echo "${missing[*]}" | sed 's/,/, /g')
+            echo "::notice title=TestFlight upload skipped::Missing GitHub Actions secrets: ${list}. Add them to this repo (Settings, Secrets and variables, Actions) to upload builds to TestFlight."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Archive and upload to TestFlight
-        if: env.HAS_ASC == 'true'
+        if: steps.asc.outputs.ready == 'true'
         shell: bash
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -73,4 +97,7 @@ jobs:
           xcodebuild -exportArchive -archivePath build/App.xcarchive -exportOptionsPlist build/export.plist \
             -exportPath build/export -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -20
-          rm -f "$KEY"
+      - name: Delete the App Store Connect key
+        if: always()
+        shell: bash
+        run: rm -f ~/.appstoreconnect/private_keys/AuthKey_*.p8
