@@ -63,6 +63,25 @@ jobs:
           else
             echo "::notice title=No push reminders in this build::ios/App/App/GoogleService-Info.plist isn't in the repo yet. The app builds and runs without it, with no push (see README)."
           fi
+      # Nothing may reach Firebase before the guest turns reminders on (README, Push reminders). The
+      # start itself is PushGate's (tested in core-tests); this checks the rest stays off
+      - name: Nothing reaches Firebase before reminders are on
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          plist=ios/App/App/Info.plist
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :FirebaseAppDelegateProxyEnabled' "$plist")" = "false" ] || fail "Info.plist: FirebaseAppDelegateProxyEnabled must be NO"
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :FirebaseMessagingAutoInitEnabled' "$plist")" = "false" ] || fail "Info.plist: FirebaseMessagingAutoInitEnabled must be NO"
+          plugin=node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
+          grep -q "PhotoLink patch" "$plugin" || fail "The FirebaseMessaging plugin isn't patched (patches/, npm postinstall)"
+          ! grep -q "FirebaseApp.configure()" "$plugin" || fail "The FirebaseMessaging plugin starts Firebase itself"
+          ! grep -q "registerForRemoteNotifications" "$plugin" || fail "The FirebaseMessaging plugin registers for push itself"
+          gated=node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
+          grep -q "public static var tokenGate" "$gated" || fail "The FirebaseMessaging plugin has no tokenGate (patches/)"
+          grep -q "FirebaseMessagingPlugin.tokenGate = " ios/App/App/AppDelegate.swift || fail "AppDelegate doesn't set FirebaseMessagingPlugin.tokenGate"
+          [ "$(grep -c "FirebaseApp.configure()" ios/App/App/AppDelegate.swift)" = "1" ] || fail "AppDelegate must start Firebase only in PushSetup.gate"
+          echo "Firebase starts only through PushSetup.gate: at launch after an earlier yes, or when the guest turns reminders on"
       - name: Compile (simulator, unsigned)
         shell: bash
         run: >
@@ -87,15 +106,19 @@ jobs:
           tail -3 archive.log
           APP=build/App.xcarchive/Products/Applications/App.app
           if [ -d "$APP/Frameworks" ]; then
-            find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - --timestamp=none {} \;
+            find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - --timestamp=none {} +
           fi
           codesign --force --sign - --timestamp=none --generate-entitlement-der --entitlements ios/App/App/App.entitlements "$APP"
-          if codesign -d --entitlements - "$APP" 2>/dev/null | grep aps-environment > /dev/null; then
-            echo "The archived app carries aps-environment"
-          else
-            echo "::error::The archived app has no aps-environment entitlement"
+          scripts/check-push-entitlement.sh "$APP"
+          # Firebase's file is in the app exactly when it's in the repo
+          in_repo=no; in_app=no
+          [ -f ios/App/App/GoogleService-Info.plist ] && in_repo=yes
+          [ -f "$APP/GoogleService-Info.plist" ] && in_app=yes
+          if [ "$in_repo" != "$in_app" ]; then
+            echo "::error::GoogleService-Info.plist: in the repo: $in_repo, in the app: $in_app"
             exit 1
           fi
+          echo "GoogleService-Info.plist in the app: $in_app"
       - name: Check the App Store Connect secrets
         id: asc
         if: env.WANTS_UPLOAD == 'true'
@@ -131,18 +154,28 @@ jobs:
           mkdir -p ~/.appstoreconnect/private_keys
           KEY=~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
           printf '%s' "$ASC_KEY_P8" > "$KEY"
-          cat > build/export.plist <<PLIST
+          # Signed for the App Store into a local IPA first, checked, and only then uploaded: a build
+          # without the push entitlement fails here instead of reaching TestFlight
+          for destination in export upload; do
+            cat > "build/$destination.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
             <key>method</key><string>app-store-connect</string>
             <key>teamID</key><string>${APPLE_TEAM_ID}</string>
-            <key>destination</key><string>upload</string>
+            <key>destination</key><string>${destination}</string>
             <key>signingStyle</key><string>automatic</string>
           </dict></plist>
           PLIST
+          done
           xcodebuild -exportArchive -archivePath build/App.xcarchive -exportOptionsPlist build/export.plist \
-            -exportPath build/export -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
+            -exportPath build/ipa -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -20
+          IPA=$(find build/ipa -maxdepth 1 -name '*.ipa' | head -1)
+          [ -n "$IPA" ] || { echo "::error::The export made no IPA"; exit 1; }
+          scripts/check-push-entitlement.sh "$IPA"
+          xcodebuild -exportArchive -archivePath build/App.xcarchive -exportOptionsPlist build/upload.plist \
+            -exportPath build/upload -allowProvisioningUpdates -authenticationKeyPath "$KEY" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -20
       - name: Delete the App Store Connect key
         if: always()

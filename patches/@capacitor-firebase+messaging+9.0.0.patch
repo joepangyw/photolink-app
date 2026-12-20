@@ -1,0 +1,143 @@
+diff --git a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
+index 9b577fc..84c71cd 100644
+--- a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
++++ b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
+@@ -25,16 +25,18 @@ import FirebaseCore
+         if let appCheckPlugin = NSClassFromString("FirebaseAppCheckPlugin") as? NSObject.Type, appCheckPlugin.responds(to: installProviderFactory) {
+             appCheckPlugin.perform(installProviderFactory)
+         }
+-        if FirebaseApp.app() == nil {
+-            guard FirebaseOptions.defaultOptions() != nil else {
+-                CAPLog.print("[FirebaseMessaging] Firebase was not configured: GoogleService-Info.plist is missing from the app bundle.")
+-                return
+-            }
+-            FirebaseApp.configure()
++        // PhotoLink patch (patches/@capacitor-firebase+messaging+9.0.0.patch): no Firebase and no
++        // push registration at load. The app (AppDelegate's PushSetup) starts Firebase and registers
++        // with Apple only once the guest allows notifications, then posts PhotoLinkFirebaseStarted.
++        self.plugin.bridge?.notificationRouter.pushNotificationHandler = self
++        NotificationCenter.default.addObserver(self, selector: #selector(self.firebaseStarted), name: Notification.Name("PhotoLinkFirebaseStarted"), object: nil)
++        if FirebaseApp.app() != nil {
++            Messaging.messaging().delegate = self
+         }
+-        UIApplication.shared.registerForRemoteNotifications()
++    }
++
++    @objc private func firebaseStarted() {
+         Messaging.messaging().delegate = self
+-        self.plugin.bridge?.notificationRouter.pushNotificationHandler = self
+     }
+ 
+     @objc public func checkPermissions(completion: @escaping (_ result: PermissionStatusResult?, _ error: Error?) -> Void) {
+@@ -145,6 +147,8 @@ import FirebaseCore
+                 completion(nil, error)
+                 return
+             }
++            // PhotoLink patch: the app starts Firebase when the guest says yes
++            NotificationCenter.default.post(name: Notification.Name("PhotoLinkPushPermission"), object: nil, userInfo: ["granted": granted])
+             let result = PermissionStatusResult(receive: granted ? "granted" : "denied")
+             completion(result, nil)
+         }
+@@ -209,13 +213,19 @@ import FirebaseCore
+ 
+     private func handleNotificationActionPerformed(response: UNNotificationResponse) {
+         let userInfo = response.notification.request.content.userInfo
+-        Messaging.messaging().appDidReceiveMessage(userInfo)
++        // PhotoLink patch: Firebase may not be started yet (a tap that opens the app)
++        if isFirebaseConfigured {
++            Messaging.messaging().appDidReceiveMessage(userInfo)
++        }
+         self.plugin.notifyNotificationActionPerformedListeners(NotificationActionPerformedEvent(response: response))
+     }
+ 
+     private func handleNotificationReceived(notification: UNNotification) {
+         let userInfo = notification.request.content.userInfo
+-        Messaging.messaging().appDidReceiveMessage(userInfo)
++        // PhotoLink patch: Firebase may not be started yet
++        if isFirebaseConfigured {
++            Messaging.messaging().appDidReceiveMessage(userInfo)
++        }
+         self.plugin.notifyNotificationReceivedListeners(NotificationReceivedEvent(notification: notification))
+     }
+ }
+diff --git a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
+index 74f9293..5220e01 100644
+--- a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
++++ b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
+@@ -10,6 +10,10 @@ import FirebaseCore
+  */
+ @objc(FirebaseMessagingPlugin)
+ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
++    /// PhotoLink patch: set by the app (PushSetup) at launch. getToken hands it a continuation, called
++    /// once with nil to go on or the reason to refuse, once notifications are allowed and Apple's push
++    /// address is in. Without it, getToken goes on as before.
++    public static var tokenGate: ((_ proceed: @escaping (String?) -> Void) -> Void)?
+     public let identifier = "FirebaseMessagingPlugin"
+     public let jsName = "FirebaseMessaging"
+     public let pluginMethods: [CAPPluginMethod] = [
+@@ -167,18 +171,54 @@ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
+     }
+ 
+     @objc func getToken(_ call: CAPPluginCall) {
+-        guard isFirebaseConfigured else {
+-            rejectCallAsUnavailable(call)
+-            return
+-        }
+-
+-        implementation?.getToken(completion: { result, error in
+-            if let error = error {
+-                self.rejectCall(call, error)
+-            } else {
+-                self.resolveCall(call, result)
++        // PhotoLink patch: the app's tokenGate checks notifications are allowed, starts Firebase if it
++        // hasn't yet, and calls `proceed` once Apple's push address is in (or with the reason to
++        // refuse). This returns at once: Capacitor's bridge queue, shared by every plugin, never waits.
++        // A backstop answers after 15 s if the app never does; the first answer cancels it, and
++        // drops the call and this plugin straight away.
++        let lock = NSLock()
++        var pending: CAPPluginCall? = call
++        var backstop: DispatchWorkItem?
++        let proceed: (String?) -> Void = { [weak self] refusal in
++            lock.lock()
++            let waiting = pending
++            pending = nil
++            backstop?.cancel()
++            backstop = nil
++            lock.unlock()
++            guard let call = waiting else { return }
++            if let refusal = refusal {
++                call.reject(refusal)
++                return
+             }
+-        })
++            guard let self = self else {
++                call.reject("Reminders couldn't be set up on this phone just now. Try again.")
++                return
++            }
++            guard self.isFirebaseConfigured else {
++                self.rejectCallAsUnavailable(call)
++                return
++            }
++            self.implementation?.getToken(completion: { result, error in
++                if let error = error {
++                    self.rejectCall(call, error)
++                } else {
++                    self.resolveCall(call, result)
++                }
++            })
++        }
++        let timeout = DispatchWorkItem {
++            proceed("Reminders couldn't be set up on this phone just now. Try again.")
++        }
++        lock.lock()
++        backstop = timeout
++        lock.unlock()
++        DispatchQueue.global().asyncAfter(deadline: .now() + 15, execute: timeout)
++        if let gate = Self.tokenGate {
++            gate(proceed)
++        } else {
++            proceed(nil)
++        }
+     }
+ 
+     @objc func isAvailable(_ call: CAPPluginCall) {
