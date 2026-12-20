@@ -1,0 +1,75 @@
+diff --git a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
+index 9b577fc..84c71cd 100644
+--- a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
++++ b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessaging.swift
+@@ -25,16 +25,18 @@ import FirebaseCore
+         if let appCheckPlugin = NSClassFromString("FirebaseAppCheckPlugin") as? NSObject.Type, appCheckPlugin.responds(to: installProviderFactory) {
+             appCheckPlugin.perform(installProviderFactory)
+         }
+-        if FirebaseApp.app() == nil {
+-            guard FirebaseOptions.defaultOptions() != nil else {
+-                CAPLog.print("[FirebaseMessaging] Firebase was not configured: GoogleService-Info.plist is missing from the app bundle.")
+-                return
+-            }
+-            FirebaseApp.configure()
++        // PhotoLink patch (patches/@capacitor-firebase+messaging+9.0.0.patch): no Firebase and no
++        // push registration at load. The app (AppDelegate's PushSetup) starts Firebase and registers
++        // with Apple only once the guest allows notifications, then posts PhotoLinkFirebaseStarted.
++        self.plugin.bridge?.notificationRouter.pushNotificationHandler = self
++        NotificationCenter.default.addObserver(self, selector: #selector(self.firebaseStarted), name: Notification.Name("PhotoLinkFirebaseStarted"), object: nil)
++        if FirebaseApp.app() != nil {
++            Messaging.messaging().delegate = self
+         }
+-        UIApplication.shared.registerForRemoteNotifications()
++    }
++
++    @objc private func firebaseStarted() {
+         Messaging.messaging().delegate = self
+-        self.plugin.bridge?.notificationRouter.pushNotificationHandler = self
+     }
+ 
+     @objc public func checkPermissions(completion: @escaping (_ result: PermissionStatusResult?, _ error: Error?) -> Void) {
+@@ -145,6 +147,8 @@ import FirebaseCore
+                 completion(nil, error)
+                 return
+             }
++            // PhotoLink patch: the app starts Firebase when the guest says yes
++            NotificationCenter.default.post(name: Notification.Name("PhotoLinkPushPermission"), object: nil, userInfo: ["granted": granted])
+             let result = PermissionStatusResult(receive: granted ? "granted" : "denied")
+             completion(result, nil)
+         }
+@@ -209,13 +213,19 @@ import FirebaseCore
+ 
+     private func handleNotificationActionPerformed(response: UNNotificationResponse) {
+         let userInfo = response.notification.request.content.userInfo
+-        Messaging.messaging().appDidReceiveMessage(userInfo)
++        // PhotoLink patch: Firebase may not be started yet (a tap that opens the app)
++        if isFirebaseConfigured {
++            Messaging.messaging().appDidReceiveMessage(userInfo)
++        }
+         self.plugin.notifyNotificationActionPerformedListeners(NotificationActionPerformedEvent(response: response))
+     }
+ 
+     private func handleNotificationReceived(notification: UNNotification) {
+         let userInfo = notification.request.content.userInfo
+-        Messaging.messaging().appDidReceiveMessage(userInfo)
++        // PhotoLink patch: Firebase may not be started yet
++        if isFirebaseConfigured {
++            Messaging.messaging().appDidReceiveMessage(userInfo)
++        }
+         self.plugin.notifyNotificationReceivedListeners(NotificationReceivedEvent(notification: notification))
+     }
+ }
+diff --git a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
+index 74f9293..5e5519c 100644
+--- a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
++++ b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
+@@ -167,6 +167,8 @@ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
+     }
+ 
+     @objc func getToken(_ call: CAPPluginCall) {
++        // PhotoLink patch: the app starts Firebase if it hasn't yet, and waits for Apple's push address
++        NotificationCenter.default.post(name: Notification.Name("PhotoLinkPushTokenWanted"), object: nil)
+         guard isFirebaseConfigured else {
+             rejectCallAsUnavailable(call)
+             return

@@ -12,11 +12,16 @@ PhotoLink, the guests' app for iPhone (Android later): it keeps every digital pu
 
 The website sends a reminder 3 days before a visit's photos end (its `guest-reminders` function, through Firebase Cloud Messaging HTTP v1). The app's side is the `@capacitor-firebase/messaging` plugin (Firebase's iOS SDK through Swift Package Manager: FirebaseCore and FirebaseMessaging only, no Analytics):
 
-- The page asks for permission (`FirebaseMessaging.requestPermissions()`), gets this phone's **FCM registration token** (`getToken()`, never Apple's own push token) and saves it to the guest's account. Nothing is sent to Firebase before then (`FirebaseMessagingAutoInitEnabled` is off until `getToken()`).
+- The page asks for permission (`FirebaseMessaging.requestPermissions()`), gets this phone's **FCM registration token** (`getToken()`, never Apple's own push token) and saves it to the guest's account.
+- **Nothing reaches Firebase before the guest turns reminders on.** Firebase isn't started and the phone isn't registered with Apple for push at launch. Both happen only when the guest allows notifications, or when the page asks for the token, or at launch if they allowed notifications on an earlier launch (`PushGate` in `plugins/photolink-guest/ios/PhotoLinkGuestCore`, used by `PushSetup` in `AppDelegate.swift`). To keep it so:
+  - the plugin is patched (`patches/@capacitor-firebase+messaging+9.0.0.patch`, applied by `npm install`/`npm ci` through patch-package) so it neither starts Firebase nor registers for push when it loads, as it otherwise does;
+  - `Info.plist` turns off Firebase's app delegate proxy (`FirebaseAppDelegateProxyEnabled`) and FCM auto-init (`FirebaseMessagingAutoInitEnabled`);
+  - `AppDelegate.swift` hands Apple's push address to Firebase itself, and `getToken()` waits for it (up to 10 seconds) after registering;
+  - CI checks these settings and the patch, and PushGate's tests check the start.
 - A reminder carries `data.visit`; tapping it opens that visit (`notificationActionPerformed`).
-- `AppDelegate.swift` starts Firebase and passes Apple's push token to the plugin; `App.entitlements` has `aps-environment` = `production`, and `Info.plist` the `remote-notification` background mode.
+- `App.entitlements` has `aps-environment` = `production`, and `Info.plist` the `remote-notification` background mode.
 - **Without `ios/App/App/GoogleService-Info.plist`** the app still builds and runs, with no push: Firebase isn't started, and the page isn't offered `FirebaseMessaging`, so it says "Reminders come in the PhotoLink app." The Xcode build phase "Bundle GoogleService-Info.plist if present" copies the file into the app once it's there (a missing file is only a build warning), and CI notes whether the build has push.
-- TestFlight builds: the archive is signed ad hoc with `App.entitlements` before the App Store export, which keeps the entitlements it's signed with (CI checks the archived app carries `aps-environment`).
+- TestFlight builds: the archive is signed ad hoc with `App.entitlements` before the App Store export, which keeps the entitlements it's signed with. CI checks the archived app, and then the App Store-signed IPA before uploading it, carries `aps-environment` = `production` (`scripts/check-push-entitlement.sh`); a build without it isn't uploaded.
 
 Android: the plugin is in the Android project too, but Android push waits for `google-services.json` and the Play account.
 

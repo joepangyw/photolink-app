@@ -174,7 +174,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "# Push reminders need GoogleService-Info.plist in ios/App/App (the owner adds it; it is not a\n# secret). It is copied into the app only when it is there, so the app also builds without it:\n# then the app has no push and the page says \"Reminders come in the PhotoLink app.\"\nPLIST=\"${PROJECT_DIR}/App/GoogleService-Info.plist\"\nif [ -f \"$PLIST\" ]; then\n  cp \"$PLIST\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\n  echo \"GoogleService-Info.plist bundled: push reminders on\"\nelse\n  echo \"warning: GoogleService-Info.plist is not in ios/App/App, so this build has no push reminders (see README)\"\nfi\n";
+			shellScript = "# Push reminders need GoogleService-Info.plist in ios/App/App (the owner adds it; it is not a\n# secret). It is copied into the app only when it is there, so the app also builds without it:\n# then the app has no push and the page says \"Reminders come in the PhotoLink app.\"\nPLIST=\"${PROJECT_DIR}/App/GoogleService-Info.plist\"\nif [ -f \"$PLIST\" ]; then\n  cp \"$PLIST\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\n  echo \"GoogleService-Info.plist bundled: push reminders on\"\nelse\n  # A copy from an earlier build mustn't stay behind\n  rm -f \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\n  echo \"warning: GoogleService-Info.plist is not in ios/App/App, so this build has no push reminders (see README)\"\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */

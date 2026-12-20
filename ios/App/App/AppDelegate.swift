@@ -1,20 +1,63 @@
 import UIKit
+import UserNotifications
 import Capacitor
 import FirebaseCore
+import FirebaseMessaging
 import FirebaseMessagingPlugin
+import PhotoLinkGuestCore
 
 /// Push reminders need Firebase's config file (GoogleService-Info.plist, added by the owner). Without
-/// it the app runs as before with no push: Firebase isn't started, and the page isn't offered
+/// it the app runs as before with no push: Firebase is never started, and the page isn't offered
 /// FirebaseMessaging (PhotoLinkBridgeViewController), so it shows "Reminders come in the PhotoLink app."
+///
+/// With it, nothing reaches Firebase before the guest turns reminders on (PushGate): Firebase is
+/// started, and the phone registered with Apple for push, only when they allow notifications (the
+/// page's requestPermissions) or the page asks for this phone's token (getToken), or at launch if they
+/// allowed notifications on an earlier launch. The FirebaseMessaging plugin is patched so it starts
+/// neither itself (patches/@capacitor-firebase+messaging+9.0.0.patch), and Firebase's own app delegate
+/// proxy is off (Info.plist FirebaseAppDelegateProxyEnabled).
 enum PushSetup {
     static let available = Bundle.main.url(forResource: "GoogleService-Info", withExtension: "plist") != nil
+
+    static let gate = PushGate(hasConfig: available) {
+        onMain {
+            if FirebaseApp.app() == nil { FirebaseApp.configure() }
+            NotificationCenter.default.post(name: Notification.Name("PhotoLinkFirebaseStarted"), object: nil)
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+    }
+
+    /// How long getToken waits for Apple's push address after registering
+    static let apnsWait: TimeInterval = 10
+
+    /// Listens for the patched plugin, and starts Firebase at launch only after an earlier yes
+    static func launch() {
+        guard available else { return }
+        let center = NotificationCenter.default
+        center.addObserver(forName: Notification.Name("PhotoLinkPushPermission"), object: nil, queue: nil) { note in
+            gate.permissionAnswered(granted: note.userInfo?["granted"] as? Bool == true)
+        }
+        center.addObserver(forName: Notification.Name("PhotoLinkPushTokenWanted"), object: nil, queue: nil) { _ in
+            // On the plugin's own queue: getToken goes on once Apple's address is in (or the wait ends)
+            _ = gate.tokenWanted(timeout: apnsWait)
+        }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional, .ephemeral: gate.launched(permission: .allowed)
+            case .denied: gate.launched(permission: .denied)
+            default: gate.launched(permission: .notDetermined)
+            }
+        }
+    }
+
+    private static func onMain(_ work: () -> Void) {
+        if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
+    }
 }
 
 class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        if PushSetup.available {
-            FirebaseApp.configure()
-        }
+        PushSetup.launch()
         return true
     }
 
@@ -35,14 +78,19 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         ApplicationDelegateProxy.shared.application(application, supportedInterfaceOrientationsFor: window)
     }
 
-    // Apple's push address for this phone goes to the FirebaseMessaging plugin, which hands it to
-    // Firebase; the page only ever sees Firebase's registration token (getToken)
+    // Apple's push address for this phone goes to Firebase (only ever asked for once Firebase has
+    // started); the page only ever sees Firebase's registration token (getToken)
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        if FirebaseApp.app() != nil {
+            Messaging.messaging().apnsToken = deviceToken
+        }
         NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
+        PushSetup.gate.apnsTokenArrived()
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+        PushSetup.gate.apnsTokenFailed()
     }
 
     func application(
