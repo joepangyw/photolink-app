@@ -51,7 +51,8 @@ public enum PhotoFiles {
     public static func checked(_ texts: [String]) throws -> [URL] {
         if texts.count > maxPerCall { throw Refused(message: "Choose up to \(maxPerCall) photos at a time.") }
         return try texts.map { text in
-            guard allowed(text), let url = URL(string: text) else { throw Refused(message: "These photos can't be saved from here.") }
+            // The address fetched is the one checked
+            guard let url = URLComponents(string: text)?.url, allowed(url) else { throw Refused(message: "These photos can't be saved from here.") }
             return url
         }
     }

@@ -17,12 +17,25 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /** Fetches photos into the app's cache and saves them to Pictures/PhotoLink. */
 final class PhotoSaver {
     /** The folder in Pictures that saved photos go to */
     static final String FOLDER = "PhotoLink";
     private static final int MAX_REDIRECTS = 5;
+    /** Ends a photo's connection when its time is up, even in the middle of a read */
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor();
+
+    /** A photo stopped for a limit (the budget has noted it) */
+    private static final class Stopped extends IOException {
+        Stopped() {
+            super("stopped");
+        }
+    }
 
     private PhotoSaver() {}
 
@@ -34,18 +47,34 @@ final class PhotoSaver {
     }
 
     /**
-     * One photo, fetched to `file`, or null. Redirects are followed only to PhotoLink's photo hosts
-     * (Google Drive's download goes on to drive.usercontent.google.com), and only real images are kept.
+     * One photo, fetched to `file` within the call's budget, or null (the file is then removed).
+     * Redirects are followed only to PhotoLink's photo hosts (Google Drive's download goes on to
+     * drive.usercontent.google.com), and only real images are kept. Bytes are counted as they arrive:
+     * a photo over 40 MB, or a call over 500 MB, stops at once. A photo has 60 seconds from start to end
+     * (or what's left of the call's 5 minutes).
      */
-    static File fetch(String url, File file) {
+    static File fetch(String url, File file, DownloadBudget budget) {
+        long started = System.currentTimeMillis();
+        if (budget.stopped(started)) {
+            if (budget.worst() != DownloadBudget.Limit.TOO_MUCH) budget.note(DownloadBudget.Limit.TOO_SLOW);
+            return null;
+        }
+        DownloadBudget.PhotoCounter counter = budget.photo();
         String next = url;
         try {
             for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
                 if (!PhotoFiles.allowed(next)) return null;
+                long left = budget.timeLeftMillis(started, System.currentTimeMillis());
+                if (left <= 0) throw tooSlow(budget);
                 HttpURLConnection connection = (HttpURLConnection) new URL(next).openConnection();
                 connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(20000);
-                connection.setReadTimeout(60000);
+                connection.setConnectTimeout((int) Math.max(1, Math.min(left, 20_000)));
+                connection.setReadTimeout((int) Math.max(1, left));
+                final boolean[] timedOut = { false };
+                ScheduledFuture<?> watchdog = WATCHDOG.schedule(() -> {
+                    timedOut[0] = true;
+                    connection.disconnect();
+                }, left, TimeUnit.MILLISECONDS);
                 try {
                     int status = connection.getResponseCode();
                     if (status >= 300 && status < 400) {
@@ -55,10 +84,24 @@ final class PhotoSaver {
                         continue;
                     }
                     if (status < 200 || status >= 300) return null;
-                    try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(file)) {
-                        copy(in, out);
+                    // Said to be over the cap before any of it arrives
+                    if (connection.getContentLengthLong() > DownloadBudget.MAX_PHOTO_BYTES) {
+                        budget.note(DownloadBudget.Limit.PHOTO_TOO_LARGE);
+                        throw new Stopped();
                     }
+                    try (InputStream in = connection.getInputStream(); OutputStream out = new FileOutputStream(file)) {
+                        byte[] buffer = new byte[64 * 1024];
+                        for (int n; (n = in.read(buffer)) > 0; ) {
+                            if (counter.add(n) != null) throw new Stopped();
+                            if (budget.timeLeftMillis(started, System.currentTimeMillis()) <= 0) throw tooSlow(budget);
+                            out.write(buffer, 0, n);
+                        }
+                    }
+                } catch (IOException e) {
+                    if (timedOut[0] || e instanceof java.net.SocketTimeoutException) budget.note(DownloadBudget.Limit.TOO_SLOW);
+                    throw e;
                 } finally {
+                    watchdog.cancel(false);
                     connection.disconnect();
                 }
                 // Only a real image (Google Drive can answer with a web page)
@@ -75,6 +118,11 @@ final class PhotoSaver {
             file.delete();
         }
         return null;
+    }
+
+    private static Stopped tooSlow(DownloadBudget budget) {
+        budget.note(DownloadBudget.Limit.TOO_SLOW);
+        return new Stopped();
     }
 
     /** Adds a fetched photo to Pictures/PhotoLink: whether it was saved */
