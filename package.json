@@ -1,0 +1,18 @@
+{
+  "name": "photolink-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PhotoLink, the guests' app: a Capacitor shell over https://photolink.creativemedia.sg/app",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.0",
+    "node": "^24.24.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@creativemedia/photolink-guest": "file:plugins/photolink-guest"
+  }
+}

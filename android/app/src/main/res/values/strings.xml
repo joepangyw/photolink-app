@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PhotoLink</string>
+    <string name="title_activity_main">PhotoLink</string>
+    <string name="package_name">sg.creativemedia.photolink</string>
+    <string name="custom_url_scheme">sg.creativemedia.photolink</string>
+</resources>

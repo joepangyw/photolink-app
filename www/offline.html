@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PhotoLink</title>
+<style>
+  :root { --ink: #0E1A2B; --bg: #F3F5F8; --line: #DDE2EA; --mut: #5E6A7D; color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; gap: 14px;
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink);
+    padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px); }
+  img { height: 26px; align-self: flex-start; margin-bottom: 18px; }
+  h1 { font-size: 26px; line-height: 1.15; margin: 0; letter-spacing: -.01em; }
+  p { margin: 0; color: var(--mut); }
+  button { font: inherit; font-weight: 650; font-size: 17px; border: 0; border-radius: 14px; padding: 15px 18px; margin-top: 10px;
+    background: var(--ink) !important; color: #fff !important; cursor: pointer; }
+</style>
+</head>
+<body>
+  <img src="logo-ink.png" alt="PhotoLink">
+  <h1>Can't reach PhotoLink</h1>
+  <p>Check the phone is online (Wi-Fi or mobile data), then try again.</p>
+  <button type="button" onclick="location.href='https://photolink.creativemedia.sg/app'">Try again</button>
+</body>
+</html>

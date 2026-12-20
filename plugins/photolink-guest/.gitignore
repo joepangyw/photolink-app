@@ -1,0 +1,8 @@
+node_modules
+.build
+.swiftpm
+Package.resolved
+build
+.gradle
+local.properties
+*.class

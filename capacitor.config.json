@@ -1,0 +1,14 @@
+{
+  "appId": "sg.creativemedia.photolink",
+  "appName": "PhotoLink",
+  "webDir": "www",
+  "appendUserAgent": "PhotoLinkApp/1",
+  "server": {
+    "url": "https://photolink.creativemedia.sg/app",
+    "allowNavigation": ["photolink.creativemedia.sg"],
+    "errorPath": "offline.html"
+  },
+  "ios": {
+    "contentInset": "never"
+  }
+}
