@@ -16,7 +16,7 @@ The website sends a reminder 3 days before a visit's photos end (its `guest-remi
 - **Nothing reaches Firebase before the guest turns reminders on.** Firebase isn't started and the phone isn't registered with Apple for push at launch. Both happen only when the guest allows notifications, or when the page asks for the token, or at launch if they allowed notifications on an earlier launch (`PushGate` in `plugins/photolink-guest/ios/PhotoLinkGuestCore`, used by `PushSetup` in `AppDelegate.swift`). To keep it so:
   - the plugin is patched (`patches/@capacitor-firebase+messaging+9.0.0.patch`, applied by `npm install`/`npm ci` through patch-package) so it neither starts Firebase nor registers for push when it loads, as it otherwise does;
   - `Info.plist` turns off Firebase's app delegate proxy (`FirebaseAppDelegateProxyEnabled`) and FCM auto-init (`FirebaseMessagingAutoInitEnabled`);
-  - `AppDelegate.swift` hands Apple's push address to Firebase itself, and `getToken()` waits for it (up to 10 seconds) after registering;
+  - `AppDelegate.swift` hands Apple's push address to Firebase itself. `getToken()` is answered only once that address is in, without holding Capacitor's bridge queue (which every plugin call shares): it refuses if notifications aren't allowed, and gives up 10 seconds after registering (one limit per registration, so the page's retries wait only for what's left). After a failed registration, the next `getToken()` registers again;
   - CI checks these settings and the patch, and PushGate's tests check the start.
 - A reminder carries `data.visit`; tapping it opens that visit (`notificationActionPerformed`).
 - `App.entitlements` has `aps-environment` = `production`, and `Info.plist` the `remote-notification` background mode.

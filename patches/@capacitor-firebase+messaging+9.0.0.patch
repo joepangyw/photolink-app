@@ -61,15 +61,56 @@ index 9b577fc..84c71cd 100644
      }
  }
 diff --git a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
-index 74f9293..5e5519c 100644
+index 74f9293..336ec84 100644
 --- a/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
 +++ b/node_modules/@capacitor-firebase/messaging/ios/Sources/FirebaseMessagingPlugin/FirebaseMessagingPlugin.swift
-@@ -167,6 +167,8 @@ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
+@@ -167,18 +167,38 @@ public class FirebaseMessagingPlugin: CAPPlugin, CAPBridgedPlugin {
      }
  
      @objc func getToken(_ call: CAPPluginCall) {
-+        // PhotoLink patch: the app starts Firebase if it hasn't yet, and waits for Apple's push address
-+        NotificationCenter.default.post(name: Notification.Name("PhotoLinkPushTokenWanted"), object: nil)
-         guard isFirebaseConfigured else {
-             rejectCallAsUnavailable(call)
-             return
+-        guard isFirebaseConfigured else {
+-            rejectCallAsUnavailable(call)
+-            return
+-        }
+-
+-        implementation?.getToken(completion: { result, error in
+-            if let error = error {
+-                self.rejectCall(call, error)
+-            } else {
+-                self.resolveCall(call, result)
++        // PhotoLink patch: the app (PushSetup) checks notifications are allowed, starts Firebase if
++        // it hasn't yet, and calls `proceed` once Apple's push address is in (or with the reason to
++        // refuse). This returns at once: Capacitor's bridge queue, shared by every plugin, never waits.
++        var answered = false
++        let lock = NSLock()
++        let proceed: (String?) -> Void = { refusal in
++            lock.lock()
++            let first = !answered
++            answered = true
++            lock.unlock()
++            guard first else { return }
++            if let refusal = refusal {
++                call.reject(refusal)
++                return
+             }
+-        })
++            guard self.isFirebaseConfigured else {
++                self.rejectCallAsUnavailable(call)
++                return
++            }
++            self.implementation?.getToken(completion: { result, error in
++                if let error = error {
++                    self.rejectCall(call, error)
++                } else {
++                    self.resolveCall(call, result)
++                }
++            })
++        }
++        NotificationCenter.default.post(name: Notification.Name("PhotoLinkPushTokenWanted"), object: nil, userInfo: ["proceed": proceed])
++        // The call is always answered, even if the app never does (its own limit is 10 s)
++        DispatchQueue.global().asyncAfter(deadline: .now() + 15) {
++            proceed("Reminders couldn't be set up on this phone just now. Try again.")
++        }
+     }
+ 
+     @objc func isAvailable(_ call: CAPPluginCall) {

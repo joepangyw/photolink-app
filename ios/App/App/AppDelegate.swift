@@ -19,39 +19,55 @@ import PhotoLinkGuestCore
 enum PushSetup {
     static let available = Bundle.main.url(forResource: "GoogleService-Info", withExtension: "plist") != nil
 
-    static let gate = PushGate(hasConfig: available) {
-        onMain {
-            if FirebaseApp.app() == nil { FirebaseApp.configure() }
-            NotificationCenter.default.post(name: Notification.Name("PhotoLinkFirebaseStarted"), object: nil)
-            UIApplication.shared.registerForRemoteNotifications()
+    static let gate = PushGate(
+        hasConfig: available,
+        waitLimit: 10,
+        start: {
+            DispatchQueue.main.async {
+                if FirebaseApp.app() == nil { FirebaseApp.configure() }
+                NotificationCenter.default.post(name: Notification.Name("PhotoLinkFirebaseStarted"), object: nil)
+            }
+        },
+        register: {
+            // After start's work on the main queue, so Firebase is up before Apple's address arrives
+            DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
         }
-    }
+    )
 
-    /// How long getToken waits for Apple's push address after registering
-    static let apnsWait: TimeInterval = 10
-
-    /// Listens for the patched plugin, and starts Firebase at launch only after an earlier yes
-    static func launch() {
-        guard available else { return }
-        let center = NotificationCenter.default
-        center.addObserver(forName: Notification.Name("PhotoLinkPushPermission"), object: nil, queue: nil) { note in
-            gate.permissionAnswered(granted: note.userInfo?["granted"] as? Bool == true)
-        }
-        center.addObserver(forName: Notification.Name("PhotoLinkPushTokenWanted"), object: nil, queue: nil) { _ in
-            // On the plugin's own queue: getToken goes on once Apple's address is in (or the wait ends)
-            _ = gate.tokenWanted(timeout: apnsWait)
-        }
+    /// The phone's notification permission, as PushGate counts it
+    static func permission(_ done: @escaping (PushGate.Permission) -> Void) {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             switch settings.authorizationStatus {
-            case .authorized, .provisional, .ephemeral: gate.launched(permission: .allowed)
-            case .denied: gate.launched(permission: .denied)
-            default: gate.launched(permission: .notDetermined)
+            case .authorized, .provisional, .ephemeral: done(.allowed)
+            case .denied: done(.denied)
+            default: done(.notDetermined)
             }
         }
     }
 
-    private static func onMain(_ work: () -> Void) {
-        if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
+    /// Listens for the patched plugin, and starts Firebase at launch only after an earlier yes
+    static func launch() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: Notification.Name("PhotoLinkPushPermission"), object: nil, queue: nil) { note in
+            gate.permissionAnswered(granted: note.userInfo?["granted"] as? Bool == true)
+        }
+        // getToken hands over its own continuation and returns at once: Capacitor runs every plugin
+        // call on one queue, which must never wait here. The continuation runs once, maybe seconds
+        // later, with nil to go on or the reason to refuse.
+        center.addObserver(forName: Notification.Name("PhotoLinkPushTokenWanted"), object: nil, queue: nil) { note in
+            guard let proceed = note.userInfo?["proceed"] as? (String?) -> Void else { return }
+            permission { allowed in
+                gate.tokenWanted(permission: allowed) { answer in
+                    switch answer {
+                    case .ready, .noPush: proceed(nil) // .noPush: the plugin refuses as unavailable
+                    case .notAllowed: proceed("Notifications aren't allowed for PhotoLink.")
+                    case .failed, .timedOut: proceed("Reminders couldn't be set up on this phone just now. Try again.")
+                    }
+                }
+            }
+        }
+        guard available else { return }
+        permission { gate.launched(permission: $0) }
     }
 }
 
