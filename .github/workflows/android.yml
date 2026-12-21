@@ -1,0 +1,63 @@
+# The Android app: the guest plugin's tests, then the release build (minified, as Play gets it).
+# Without the upload key secrets it's signed with the debug key: the APK in the run's Artifacts
+# installs on a phone to test. With them (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD if the key has its own password), a push to main or a
+# run by hand also builds the App Bundle (.aab) signed with the upload key, to upload to Play.
+# This repo is public, so these Linux runs don't use the account's GitHub Actions minutes.
+name: Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx cap sync android
+      - name: Guest plugin tests
+        run: ./gradlew :creativemedia-photolink-guest:testDebugUnitTest
+        working-directory: android
+      - name: The upload key
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          tasks=assembleRelease
+          if [ "$HAS_KEY" = true ]; then tasks="$tasks bundleRelease"; fi
+          ./gradlew $tasks -PversionCode=${{ github.run_number }}
+          mkdir -p ../out
+          cp app/build/outputs/apk/release/app-release.apk ../out/PhotoLink-${{ github.run_number }}.apk
+          if [ "$HAS_KEY" = true ]; then cp app/build/outputs/bundle/release/app-release.aab ../out/PhotoLink-${{ github.run_number }}.aab; fi
+          rm -f "$RUNNER_TEMP/upload.keystore"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoLink-android-${{ github.run_number }}
+          path: out/
+          if-no-files-found: error
