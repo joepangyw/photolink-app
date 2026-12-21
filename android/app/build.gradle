@@ -47,7 +47,10 @@ android {
     buildTypes {
         release {
             signingConfig uploadKey ? signingConfigs.upload : signingConfigs.test
-            minifyEnabled true
+            // Not shrunk (Capacitor's default): shrinking can drop code that Google's libraries (the code
+            // scanner, Firebase) find by name, which crashed PhotoLink Upload's scanner. The app is a
+            // thin shell over the website.
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
