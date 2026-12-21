@@ -13,7 +13,8 @@ android {
     defaultConfig {
         applicationId "sg.creativemedia.photolink"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
+        // CI passes its run number (-PversionCode), so every build Play gets is newer than the last
+        versionCode((project.findProperty('versionCode') ?: '1') as int)
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -22,8 +23,22 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // The Play upload key, from CI's secrets (see .github/workflows/android.yml). Without it the
+    // release build is signed with the debug key: installable on a phone to test, not for Play.
+    def uploadKey = System.getenv('ANDROID_KEYSTORE_FILE')
+    signingConfigs {
+        if (uploadKey) {
+            upload {
+                storeFile file(uploadKey)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig uploadKey ? signingConfigs.upload : signingConfigs.debug
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

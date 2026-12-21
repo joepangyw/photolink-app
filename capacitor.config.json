@@ -5,11 +5,22 @@
   "appendUserAgent": "PhotoLinkApp/1",
   "server": {
     "url": "https://photolink.creativemedia.sg/app",
-    "allowNavigation": ["photolink.creativemedia.sg"],
+    "allowNavigation": [
+      "photolink.creativemedia.sg"
+    ],
     "errorPath": "offline.html"
   },
   "ios": {
     "contentInset": "never",
     "backgroundColor": "#F3F5F8"
+  },
+  "android": {
+    "backgroundColor": "#F3F5F8"
+  },
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT",
+      "initialViewportFitValueHint": "cover"
+    }
   }
 }
