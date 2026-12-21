@@ -24,9 +24,17 @@ android {
         }
     }
     // The Play upload key, from CI's secrets (see .github/workflows/android.yml). Without it the
-    // release build is signed with the debug key: installable on a phone to test, not for Play.
+    // release build is signed with the test key: installable on a phone to test (App Tester), each
+    // build updating the last, never for Play. The test key is in the repo on purpose; it signs
+    // nothing that goes to Play.
     def uploadKey = System.getenv('ANDROID_KEYSTORE_FILE')
     signingConfigs {
+        test {
+            storeFile file('photolink-test.keystore')
+            storePassword 'photolink-test'
+            keyAlias 'test'
+            keyPassword 'photolink-test'
+        }
         if (uploadKey) {
             upload {
                 storeFile file(uploadKey)
@@ -38,7 +46,7 @@ android {
     }
     buildTypes {
         release {
-            signingConfig uploadKey ? signingConfigs.upload : signingConfigs.debug
+            signingConfig uploadKey ? signingConfigs.upload : signingConfigs.test
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
