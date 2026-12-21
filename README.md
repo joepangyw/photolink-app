@@ -23,7 +23,7 @@ The website sends a reminder 3 days before a visit's photos end (its `guest-remi
 - **Without `ios/App/App/GoogleService-Info.plist`** the app still builds and runs, with no push: Firebase isn't started, and the page isn't offered `FirebaseMessaging`, so it says "Reminders come in the PhotoLink app." The Xcode build phase "Bundle GoogleService-Info.plist if present" copies the file into the app once it's there (a missing file is only a build warning), and CI notes whether the build has push.
 - TestFlight builds: the archive is signed ad hoc with `App.entitlements` before the App Store export, which keeps the entitlements it's signed with. CI checks the archived app, and then the App Store-signed IPA before uploading it, carries `aps-environment` = `production` (`scripts/check-push-entitlement.sh`); a build without it isn't uploaded.
 
-Android: the plugin is in the Android project too, but Android push waits for `google-services.json` and the Play account.
+Android: `android/app/google-services.json` (Firebase's Android app `sg.creativemedia.photolink`) turns on push, through the same plugin. As on iPhone, no token is fetched before the guest turns reminders on (`firebase_messaging_auto_init_enabled` off in the manifest). Reminders show PhotoLink's linked frames (`ic_stat_photolink`) in the status bar, tinted navy.
 
 ## Building
 

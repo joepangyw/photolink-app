@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "29677153055",
+    "project_id": "photo-viewer-5eccb",
+    "storage_bucket": "photo-viewer-5eccb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:29677153055:android:a36d3df6d56de8dc5ade2a",
+        "android_client_info": {
+          "package_name": "sg.creativemedia.photolink"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC_M6DGu47bIE1l6EmGnP0HIPpjbXftajI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
