@@ -1,7 +1,7 @@
 # The Android app: the guest plugin's tests, then the release build (minified, as Play gets it).
 # Without the upload key secrets it's signed with the test key (android/app/photolink-test.keystore):
 # the APK in the run's Artifacts installs on a phone to test, and with FIREBASE_APP_DISTRIBUTION_KEY
-# set it also goes to App Tester (Firebase App Distribution, group "testers"). With them (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD,
+# set it also goes to App Tester (Firebase App Distribution, group "creativemedia-singapore"). With them (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD if the key has its own password), a push to main or a
 # run by hand also builds the App Bundle (.aab) signed with the upload key, to upload to Play.
 # This repo is public, so these Linux runs don't use the account's GitHub Actions minutes.
@@ -61,7 +61,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../out/PhotoLink-${{ github.run_number }}.apk
           if [ "$HAS_KEY" = true ]; then cp app/build/outputs/bundle/release/app-release.aab ../out/PhotoLink-${{ github.run_number }}.aab; fi
           rm -f "$RUNNER_TEMP/upload.keystore"
-      # To App Tester (Firebase App Distribution, group "testers"), when the key is set: every pull
+      # To App Tester (Firebase App Distribution, group "creativemedia-singapore"), when the key is set: every pull
       # request's build and every build of main, each updating the last on the phone
       - name: Send to App Tester
         if: env.HAS_TESTERS == 'true'
@@ -73,7 +73,7 @@ jobs:
           printf '%s' "$KEY" > "$RUNNER_TEMP/appdist.json"
           printf '%s\n\n(%s, build %s)\n' "$NOTES" "$BRANCH" "${{ github.run_number }}" > "$RUNNER_TEMP/notes.txt"
           GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/appdist.json" npx --yes firebase-tools@16 appdistribution:distribute \
-            out/PhotoLink-${{ github.run_number }}.apk --app "$FIREBASE_APP_ID" --groups testers \
+            out/PhotoLink-${{ github.run_number }}.apk --app "$FIREBASE_APP_ID" --groups creativemedia-singapore \
             --release-notes-file "$RUNNER_TEMP/notes.txt"
           rm -f "$RUNNER_TEMP/appdist.json"
       - uses: actions/upload-artifact@v4
