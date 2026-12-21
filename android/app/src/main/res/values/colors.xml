@@ -2,4 +2,6 @@
 <resources>
     <!-- The /app page's background (the website's BG), behind the status and navigation bars -->
     <color name="photolink_backdrop">#F3F5F8</color>
+    <!-- PhotoLink's navy (the splash), tinting the reminder's icon -->
+    <color name="photolink_navy">#0E1A2B</color>
 </resources>

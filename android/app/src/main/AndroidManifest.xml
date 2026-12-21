@@ -12,6 +12,9 @@
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="barcode_ui" />
         <!-- No phone token from Firebase before the guest turns reminders on (the page asks for it) -->
         <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <!-- Reminders: PhotoLink's mark in the status bar, in the app's navy -->
+        <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_photolink" />
+        <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/photolink_navy" />
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
