@@ -23,10 +23,9 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // The Play upload key, from CI's secrets (see .github/workflows/android.yml). Without it the
-    // release build is signed with the test key: installable on a phone to test (App Tester), each
-    // build updating the last, never for Play. The test key is in the repo on purpose; it signs
-    // nothing that goes to Play.
+    // The private key, from CI's secrets (see .github/workflows/android.yml): for Play, the public
+    // download and App Tester. Without it the release build is signed with the test key, to test on a
+    // phone only. The test key is in the repo on purpose; it signs nothing customers get.
     def uploadKey = System.getenv('ANDROID_KEYSTORE_FILE')
     signingConfigs {
         test {
@@ -39,7 +38,7 @@ android {
             upload {
                 storeFile file(uploadKey)
                 storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'photolink'
                 keyPassword System.getenv('ANDROID_KEY_PASSWORD') ?: System.getenv('ANDROID_KEYSTORE_PASSWORD')
             }
         }
