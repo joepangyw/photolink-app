@@ -1,9 +1,13 @@
 # The Android app: the guest plugin's tests, then the release build (minified, as Play gets it).
-# Without the upload key secrets it's signed with the test key (android/app/photolink-test.keystore):
-# the APK in the run's Artifacts installs on a phone to test, and with FIREBASE_APP_DISTRIBUTION_KEY
-# set it also goes to App Tester (Firebase App Distribution, group "creativemedia-singapore"). With them (ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD if the key has its own password), a push to main or a
-# run by hand also builds the App Bundle (.aab) signed with the upload key, to upload to Play.
+# It's signed with the private key in the secrets ANDROID_KEYSTORE_B64 (the key file, base64) and
+# ANDROID_KEYSTORE_PASSWORD (ANDROID_KEY_ALIAS if it isn't "photolink", ANDROID_KEY_PASSWORD if the key has a
+# password of its own). Pull requests' builds are signed with it too, so every build updates the last one on
+# a phone. A push to main or a run by hand also makes the App Bundle (.aab), to upload to Play.
+# Without those secrets it's signed with the test key (android/app/photolink-test.keystore), to test only.
+# The APK is in the run's Artifacts, and with FIREBASE_APP_DISTRIBUTION_KEY set it also goes to App Tester
+# (Firebase App Distribution, group "creativemedia-singapore").
+# Until the app is on Google Play, a build of main signed with the private key is also the public download:
+# https://github.com/joepangyw/photolink-app/releases/download/android/PhotoLink.apk
 # This repo is public, so these Linux runs don't use the account's GitHub Actions minutes.
 name: Android
 
@@ -19,9 +23,12 @@ permissions:
 jobs:
   app:
     runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ env.HAS_KEY }}
     env:
-      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
       # Secrets reach pull requests from this repo's own branches only
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
+      FOR_PLAY: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && github.event_name != 'pull_request' }}
       HAS_TESTERS: ${{ secrets.FIREBASE_APP_DISTRIBUTION_KEY != '' }}
       # Firebase's Android app sg.creativemedia.photolink (google-services.json)
       FIREBASE_APP_ID: '1:29677153055:android:a36d3df6d56de8dc5ade2a'
@@ -40,7 +47,7 @@ jobs:
       - name: Guest plugin tests
         run: ./gradlew :creativemedia-photolink-guest:testDebugUnitTest
         working-directory: android
-      - name: The upload key
+      - name: The private key
         if: env.HAS_KEY == 'true'
         env:
           KEY_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -55,11 +62,11 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           tasks=assembleRelease
-          if [ "$HAS_KEY" = true ]; then tasks="$tasks bundleRelease"; fi
+          if [ "$FOR_PLAY" = true ]; then tasks="$tasks bundleRelease"; fi
           ./gradlew $tasks -PversionCode=${{ github.run_number }}
           mkdir -p ../out
           cp app/build/outputs/apk/release/app-release.apk ../out/PhotoLink-${{ github.run_number }}.apk
-          if [ "$HAS_KEY" = true ]; then cp app/build/outputs/bundle/release/app-release.aab ../out/PhotoLink-${{ github.run_number }}.aab; fi
+          if [ "$FOR_PLAY" = true ]; then cp app/build/outputs/bundle/release/app-release.aab ../out/PhotoLink-${{ github.run_number }}.aab; fi
           rm -f "$RUNNER_TEMP/upload.keystore"
       # To App Tester (Firebase App Distribution, group "creativemedia-singapore"), when the key is set: every pull
       # request's build and every build of main, each updating the last on the phone
@@ -81,3 +88,47 @@ jobs:
           name: PhotoLink-android-${{ github.run_number }}
           path: out/
           if-no-files-found: error
+
+  # The public download (the website links to it): the release "android" always holds the newest
+  # build of main, at the same address. Never one signed with the test key, which anyone can use (it is in this repo).
+  publish:
+    needs: app
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.app.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    concurrency: publish-android
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoLink-android-${{ github.run_number }}
+          path: out
+      - name: Check it has the private key's signature
+        env:
+          APK: out/PhotoLink-${{ github.run_number }}.apk
+          TEST_CERT: c09c873943f5275fe6bc7c8a5c74fea00eafd571fc9ee041109da37786c3d2ba
+        run: |
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          certs=$("$signer" verify --print-certs "$APK")
+          echo "$certs"
+          if ! echo "$certs" | grep -q 'certificate SHA-256 digest: '; then echo "::error::Not signed"; exit 1; fi
+          if echo "$certs" | grep -qi "$TEST_CERT"; then echo "::error::This build has the test key's signature, so it isn't published."; exit 1; fi
+          mkdir public
+          cp "$APK" public/PhotoLink.apk
+      - name: Put it on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: joepangyw/photolink-app
+          TAG: android
+          TITLE: PhotoLink for Android
+        run: |
+          {
+            echo "PhotoLink, the app where guests keep the photos they buy, for phones with Android 8 or newer. It's here until it's on Google Play."
+            echo
+            echo "On the phone, download **PhotoLink.apk** below, open it and tap Install. Step by step: https://photolink.creativemedia.sg/app"
+            echo
+            echo "Build ${{ github.run_number }}, $(date -u +'%-d %B %Y'). SHA-256 of the file: \`$(sha256sum public/PhotoLink.apk | cut -d' ' -f1)\`"
+          } > notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target main --title "$TITLE" --notes-file notes.md
+          gh release upload "$TAG" public/PhotoLink.apk --clobber
+          gh release edit "$TAG" --title "$TITLE" --notes-file notes.md
